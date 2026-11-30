@@ -250,6 +250,24 @@ public static class StreamExtension
             }
         }
 
+        if (stream.GetType() == typeof(System.IO.MemoryStream) && totalLength.HasValue)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            cap = (int)Math.Min(cap, Math.Max(0L, totalLength.Value - startPosition));
+            if (cap == 0)
+                return (string.Empty, totalLength);
+
+            var memory = (System.IO.MemoryStream)stream;
+            if (memory.TryGetBuffer(out ArraySegment<byte> segment))
+            {
+                ReadOnlySpan<byte> bytes = segment.AsSpan((int)startPosition, cap);
+                memory.Position = startPosition + cap;
+                if (startPosition == 0 && HasUtf8Bom(bytes))
+                    bytes = bytes[3..];
+                return (Encoding.UTF8.GetString(bytes), totalLength);
+            }
+        }
+
         byte[] rented = ArrayPool<byte>.Shared.Rent(cap);
 
         try
