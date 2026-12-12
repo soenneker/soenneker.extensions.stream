@@ -267,6 +267,9 @@ public static class StreamExtension
                     bytes = bytes[3..];
                 return (Encoding.UTF8.GetString(bytes), totalLength);
             }
+
+            if (cap <= _singleDecodeThreshold)
+                return (ReadSmallSeekableUtf8Sync(memory, cap, startPosition == 0), totalLength);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

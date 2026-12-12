@@ -9,6 +9,18 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    public async System.Threading.Tasks.Task PrivateMemoryBufferHonorsByteCapAndNonInitialBom(CancellationToken cancellationToken)
+    {
+        byte[] input = Encoding.UTF8.GetBytes("!\uFEFF" + new string('x', 32765) + "\U0001F642");
+        using var stream = new MemoryStream(input);
+        stream.Position = 1;
+        var result = await stream.ReadTextUpTo(32769, cancellationToken);
+        result.text.Should().Be(Encoding.UTF8.GetString(input, 1, 32769));
+        stream.Position.Should().Be(32770);
+        result.totalLength.Should().Be(input.Length);
+    }
+
+    [Test]
     public async System.Threading.Tasks.Task NonInitialBomIsPreservedForLargeSeekableStreams(CancellationToken cancellationToken)
     {
         string expected = "\uFEFF" + new string('a', 1024 * 1024);
