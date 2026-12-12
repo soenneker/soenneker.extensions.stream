@@ -170,17 +170,19 @@ public static class StreamExtension
 
     private static string ReadSmallSeekableUtf8Sync(System.IO.Stream stream, int count, bool stripBom)
     {
-        byte[] rented = ArrayPool<byte>.Shared.Rent(count);
+        byte[]? rented = null;
+        Span<byte> buffer = count <= 512
+            ? stackalloc byte[count]
+            : (rented = ArrayPool<byte>.Shared.Rent(count)).AsSpan(0, count);
 
         try
         {
-            Span<byte> buffer = rented.AsSpan(0, count);
             int read = stream.ReadAtLeast(buffer, count, throwOnEndOfStream: false);
 
             if (read <= 0)
                 return string.Empty;
 
-            ReadOnlySpan<byte> span = rented.AsSpan(0, read);
+            ReadOnlySpan<byte> span = buffer[..read];
 
             if (stripBom && HasUtf8Bom(span))
                 span = span[3..];
@@ -189,8 +191,9 @@ public static class StreamExtension
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(rented.AsSpan(0, count));
-            ArrayPool<byte>.Shared.Return(rented);
+            CryptographicOperations.ZeroMemory(buffer);
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
         }
     }
 
