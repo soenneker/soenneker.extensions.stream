@@ -9,6 +9,32 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    public async System.Threading.Tasks.Task NonInitialBomIsPreservedForLargeSeekableStreams(CancellationToken cancellationToken)
+    {
+        string expected = "\uFEFF" + new string('a', 1024 * 1024);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("!" + expected));
+        stream.Position = 1;
+        (await stream.ToStr(leaveOpen: true, cancellationToken: cancellationToken)).Length.Should().Be(expected.Length);
+        stream.Position = 1;
+        stream.ToStrSync(leaveOpen: true).Length.Should().Be(expected.Length);
+    }
+
+    [Test]
+    public async System.Threading.Tasks.Task CappedReadUsesBoundedBuffersAndPreservesSplitUtf8(CancellationToken cancellationToken)
+    {
+        string expected = new string('a', 32767) + "\U0001F642";
+        byte[] input = Encoding.UTF8.GetBytes(expected);
+        using var stream = new RecordingStream(input);
+        var result = await stream.ReadTextUpTo(8 * 1024 * 1024, cancellationToken);
+        result.text.Should().Be(expected);
+        stream.LargestRequest.Should().BeLessThanOrEqualTo(32768);
+        stream.Position = 0;
+        var split = await stream.ReadTextUpTo(32769, cancellationToken);
+        split.text.Should().Be(Encoding.UTF8.GetString(input, 0, 32769));
+        stream.Position.Should().Be(32769);
+    }
+
+    [Test]
     public async System.Threading.Tasks.ValueTask ToStr_should_all_be_equivalent(CancellationToken cancellationToken)
     {
         var data = Encoding.UTF8.GetBytes("234234234");
