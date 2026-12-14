@@ -9,6 +9,20 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    [Arguments(65535)]
+    [Arguments(65536)]
+    [Arguments(131071)]
+    public async System.Threading.Tasks.Task MultiBlockPreviewHandlesSurrogatePairs(int count, CancellationToken cancellationToken)
+    {
+        string expected = new string('a', count) + "\U0001F642" + new string('b', 65536);
+        byte[] bytes = Encoding.UTF8.GetBytes(expected);
+        using var stream = new RecordingStream(bytes);
+        var result = await stream.ReadTextUpTo(bytes.Length, cancellationToken);
+        result.text.Should().Be(expected);
+        stream.LargestRequest.Should().BeLessThanOrEqualTo(32768);
+    }
+
+    [Test]
     public async System.Threading.Tasks.Task PrivateMemoryBufferHonorsByteCapAndNonInitialBom(CancellationToken cancellationToken)
     {
         byte[] input = Encoding.UTF8.GetBytes("!\uFEFF" + new string('x', 32765) + "\U0001F642");

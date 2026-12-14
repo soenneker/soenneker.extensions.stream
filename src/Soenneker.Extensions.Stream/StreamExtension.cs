@@ -2,6 +2,7 @@
 using Soenneker.Extensions.ValueTask;
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -279,6 +280,7 @@ public static class StreamExtension
         int chunk = Math.Min(cap, _defaultByteChunk);
         byte[] rented = ArrayPool<byte>.Shared.Rent(chunk);
         char[]? chars = null;
+        List<(char[] Buffer, int Count)>? blocks = null;
 
         try
         {
@@ -290,17 +292,50 @@ public static class StreamExtension
             // Keep partial UTF-8 sequences across chunks and flush at the byte limit or EOF.
             Decoder decoder = Encoding.UTF8.GetDecoder();
             chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(chunk));
-            var result = new StringBuilder(chunk);
+            int used = 0;
+            int totalChars = 0;
             int remaining = cap;
             int requested = chunk;
             while (true)
             {
                 remaining -= read;
                 bool done = remaining == 0 || read < requested;
-                int written = decoder.GetChars(rented, skip, read - skip, chars, 0, flush: done);
-                result.Append(chars, 0, written);
+                ReadOnlySpan<byte> input = rented.AsSpan(skip, read - skip);
+                while (true)
+                {
+                    // Leave enough space to make progress even when the next scalar is a surrogate pair.
+                    if (chars.Length - used >= 2)
+                    {
+                        decoder.Convert(input, chars.AsSpan(used), done, out int consumed, out int written, out bool completed);
+                        used += written;
+                        if (completed)
+                            break;
+                        input = input[consumed..];
+                    }
+
+                    (blocks ??= []).Add((chars, used));
+                    totalChars += used;
+                    chars = null;
+                    chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(chunk));
+                    used = 0;
+                }
+
                 if (done)
-                    return (result.ToString(), totalLength);
+                {
+                    if (blocks == null)
+                        return (new string(chars, 0, used), totalLength);
+
+                    blocks.Add((chars, used));
+                    chars = null;
+                    return (string.Create(totalChars + used, blocks, static (destination, parts) =>
+                    {
+                        foreach ((char[] buffer, int count) in parts)
+                        {
+                            buffer.AsSpan(0, count).CopyTo(destination);
+                            destination = destination[count..];
+                        }
+                    }), totalLength);
+                }
 
                 skip = 0;
                 requested = Math.Min(remaining, chunk);
@@ -309,6 +344,9 @@ public static class StreamExtension
         }
         finally
         {
+            if (blocks is not null)
+                foreach (var block in blocks)
+                    ArrayPool<char>.Shared.Return(block.Buffer, clearArray: true);
             if (chars is not null)
                 ArrayPool<char>.Shared.Return(chars, clearArray: true);
             CryptographicOperations.ZeroMemory(rented.AsSpan(0, chunk));
