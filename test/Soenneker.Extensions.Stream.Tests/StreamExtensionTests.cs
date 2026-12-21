@@ -81,4 +81,34 @@ public class StreamExtensionTests
 
         result1.Should().Be(result2).And.Be(result3).And.Be(result4);
     }
+
+    [Test]
+    public async System.Threading.Tasks.Task Preview_honors_segment_origin_bom_and_byte_cap()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("xx\uFEFFab\u00e9z!");
+        foreach (bool visible in new[] { true, false })
+        {
+            using var stream = new MemoryStream(bytes, 2, bytes.Length - 3, false, visible);
+            var preview = await stream.ReadTextUpTo(6);
+            preview.text.Should().Be("ab\uFFFD");
+            preview.totalLength.Should().Be(8);
+            stream.Position.Should().Be(6);
+
+            stream.Position = 12;
+            (await stream.ReadTextUpTo(int.MaxValue)).text.Should().BeEmpty();
+            stream.Position.Should().Be(12);
+        }
+    }
+
+    [Test]
+    public async System.Threading.Tasks.Task Canceled_preview_does_not_advance_or_dispose_memory()
+    {
+        using var stream = new MemoryStream(new byte[8192]);
+        var canceled = new CancellationToken(true);
+        (await stream.ReadTextUpTo(0, canceled)).text.Should().BeEmpty();
+        stream.ReadTextUpTo(1, canceled).IsCanceled.Should().BeTrue();
+        stream.Position.Should().Be(0);
+        (await stream.ToStr(leaveOpen: true)).Length.Should().Be(8192);
+        stream.Position.Should().Be(8192);
+    }
 }

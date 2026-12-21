@@ -115,7 +115,7 @@ public static class StreamExtension
     private static ValueTask<string> ReadWithoutBufferAccess(System.IO.Stream stream, bool leaveOpen, CancellationToken cancellationToken)
     {
         // Plain MemoryStream reads complete synchronously. Keep subclasses on their async path.
-        if (stream.GetType() == typeof(MemoryStream) && stream.CanRead && stream.Length - stream.Position <= 512)
+        if (stream.GetType() == typeof(MemoryStream) && stream.CanRead && stream.Length - stream.Position <= 8192)
             return new ValueTask<string>(stream.ToStrSync(leaveOpen));
 
         return ToStrCore(stream, leaveOpen, cancellationToken);
@@ -239,19 +239,47 @@ public static class StreamExtension
     /// Returns the decoded text and total stream length if available; otherwise null.
     /// </summary>
     /// <returns>Reads up to <paramref name="cap"/> bytes from <paramref name="stream"/> and decodes them as UTF-8. Returns the decoded text and total stream length if available; otherwise null.</returns>
-    public static async ValueTask<(string text, long? totalLength)> ReadTextUpTo(this System.IO.Stream stream, int cap,
+    public static ValueTask<(string text, long? totalLength)> ReadTextUpTo(this System.IO.Stream stream, int cap,
         CancellationToken cancellationToken = default)
     {
+        if (stream is MemoryStream memory && memory.GetType() == typeof(MemoryStream) && memory.CanRead &&
+            !cancellationToken.IsCancellationRequested)
+        {
+            long length = memory.Length;
+            long position = memory.Position;
+            int count = (int)Math.Min(cap, length - position);
+            if (count <= 0)
+                return new((string.Empty, length));
+
+            if (memory.TryGetBuffer(out ArraySegment<byte> segment))
+            {
+                ReadOnlySpan<byte> bytes = segment.AsSpan((int)position, count);
+                memory.Position = position + count;
+                if (position == 0 && HasUtf8Bom(bytes))
+                    bytes = bytes[3..];
+
+                return new((Encoding.UTF8.GetString(bytes), length));
+            }
+
+            if (count <= _singleDecodeThreshold)
+                return new((ReadSmallSeekableUtf8Sync(memory, count, position == 0), length));
+
+            cap = count;
+        }
+
+        return ReadTextUpToCore(stream, cap, cancellationToken);
+    }
+
+    private static async ValueTask<(string text, long? totalLength)> ReadTextUpToCore(System.IO.Stream stream, int cap,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(stream);
-
         long? totalLength = TryGetTotalLength(stream);
-
         if (cap <= 0)
             return (string.Empty, totalLength);
 
         long startPosition = 0;
-        var canSeek = stream.CanSeek;
-
+        bool canSeek = stream.CanSeek;
         if (canSeek)
         {
             try
@@ -262,27 +290,6 @@ public static class StreamExtension
             {
                 canSeek = false;
             }
-        }
-
-        if (stream.GetType() == typeof(System.IO.MemoryStream) && totalLength.HasValue)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            cap = (int)Math.Min(cap, Math.Max(0L, totalLength.Value - startPosition));
-            if (cap == 0)
-                return (string.Empty, totalLength);
-
-            var memory = (System.IO.MemoryStream)stream;
-            if (memory.TryGetBuffer(out ArraySegment<byte> segment))
-            {
-                ReadOnlySpan<byte> bytes = segment.AsSpan((int)startPosition, cap);
-                memory.Position = startPosition + cap;
-                if (startPosition == 0 && HasUtf8Bom(bytes))
-                    bytes = bytes[3..];
-                return (Encoding.UTF8.GetString(bytes), totalLength);
-            }
-
-            if (cap <= _singleDecodeThreshold)
-                return (ReadSmallSeekableUtf8Sync(memory, cap, startPosition == 0), totalLength);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
