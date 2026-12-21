@@ -109,6 +109,15 @@ public static class StreamExtension
             }
         }
 
+        return ReadWithoutBufferAccess(stream, leaveOpen, cancellationToken);
+    }
+
+    private static ValueTask<string> ReadWithoutBufferAccess(System.IO.Stream stream, bool leaveOpen, CancellationToken cancellationToken)
+    {
+        // Plain MemoryStream reads complete synchronously. Keep subclasses on their async path.
+        if (stream.GetType() == typeof(MemoryStream) && stream.CanRead && stream.Length - stream.Position <= 512)
+            return new ValueTask<string>(stream.ToStrSync(leaveOpen));
+
         return ToStrCore(stream, leaveOpen, cancellationToken);
     }
 
