@@ -294,7 +294,11 @@ public static class StreamExtension
 
         cancellationToken.ThrowIfCancellationRequested();
         int chunk = Math.Min(cap, _defaultByteChunk);
-        byte[] rented = ArrayPool<byte>.Shared.Rent(chunk);
+        // For bounded previews, collect the bytes and decode once. Keep individual reads
+        // small and avoid reserving a large cap up front on streams of unknown length.
+        int capacity = cap is > 2 * _defaultByteChunk and <= _singleDecodeThreshold &&
+                       totalLength.HasValue && totalLength.Value - startPosition >= cap ? cap : chunk;
+        byte[] rented = ArrayPool<byte>.Shared.Rent(capacity);
         char[]? chars = null;
         List<(char[] Buffer, int Count)>? blocks = null;
 
@@ -304,6 +308,20 @@ public static class StreamExtension
             int skip = (!canSeek || startPosition == 0) && HasUtf8Bom(rented.AsSpan(0, read)) ? 3 : 0;
             if (read < chunk || read == cap)
                 return (Encoding.UTF8.GetString(rented, skip, read - skip), totalLength);
+
+            if (capacity == cap)
+            {
+                while (read < cap)
+                {
+                    int size = Math.Min(chunk, cap - read);
+                    int received = await stream.ReadAsync(rented.AsMemory(read, size), cancellationToken).NoSync();
+                    if (received == 0)
+                        break;
+                    read += received;
+                }
+
+                return (Encoding.UTF8.GetString(rented, skip, read - skip), totalLength);
+            }
 
             // Keep partial UTF-8 sequences across chunks and flush at the byte limit or EOF.
             Decoder decoder = Encoding.UTF8.GetDecoder();
@@ -365,7 +383,7 @@ public static class StreamExtension
                     ArrayPool<char>.Shared.Return(block.Buffer, clearArray: true);
             if (chars is not null)
                 ArrayPool<char>.Shared.Return(chars, clearArray: true);
-            CryptographicOperations.ZeroMemory(rented.AsSpan(0, chunk));
+            CryptographicOperations.ZeroMemory(rented.AsSpan(0, capacity));
             ArrayPool<byte>.Shared.Return(rented);
         }
     }

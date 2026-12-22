@@ -9,6 +9,20 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    [Arguments(65537)]
+    [Arguments(131072)]
+    [Arguments(262144)]
+    public async System.Threading.Tasks.Task PreviewRespectsByteCapAcrossUtf8Boundaries(int cap, CancellationToken cancellationToken)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(new string('a', cap - 2) + "\U0001F642tail");
+        using var stream = new RecordingStream(bytes);
+        var result = await stream.ReadTextUpTo(cap, cancellationToken);
+        result.text.Should().Be(Encoding.UTF8.GetString(bytes, 0, cap));
+        stream.Position.Should().Be(cap);
+        stream.LargestRequest.Should().BeLessThanOrEqualTo(32768);
+    }
+
+    [Test]
     [Arguments(65535)]
     [Arguments(65536)]
     [Arguments(131071)]
