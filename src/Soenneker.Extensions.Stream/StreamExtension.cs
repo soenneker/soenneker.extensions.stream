@@ -334,7 +334,7 @@ public static class StreamExtension
             }
 
             // Keep partial UTF-8 sequences across chunks and flush at the byte limit or EOF.
-            Decoder decoder = Encoding.UTF8.GetDecoder();
+            int carried = 0;
             chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(chunk));
             int used = 0;
             int totalChars = 0;
@@ -344,17 +344,26 @@ public static class StreamExtension
             {
                 remaining -= read;
                 bool done = remaining == 0 || read < requested;
-                ReadOnlySpan<byte> input = rented.AsSpan(skip, read - skip);
-                while (true)
+                ReadOnlySpan<byte> input = rented.AsSpan(skip, carried + read - skip);
+                carried = 0;
+                while (!input.IsEmpty)
                 {
                     // Leave enough space to make progress even when the next scalar is a surrogate pair.
                     if (chars.Length - used >= 2)
                     {
-                        decoder.Convert(input, chars.AsSpan(used), done, out int consumed, out int written, out bool completed);
+                        OperationStatus status = Utf8.ToUtf16(input, chars.AsSpan(used), out int consumed, out int written, isFinalBlock: done);
                         used += written;
-                        if (completed)
+                        if (status == OperationStatus.Done)
                             break;
+
                         input = input[consumed..];
+                        if (status == OperationStatus.NeedMoreData)
+                        {
+                            // At most three bytes belong to the next scalar. Count only fresh bytes against the cap.
+                            carried = input.Length;
+                            input.CopyTo(rented);
+                            break;
+                        }
                     }
 
                     (blocks ??= []).Add((chars, used));
@@ -382,8 +391,8 @@ public static class StreamExtension
                 }
 
                 skip = 0;
-                requested = Math.Min(remaining, chunk);
-                read = await stream.ReadAtLeastAsync(rented.AsMemory(0, requested), requested, throwOnEndOfStream: false, cancellationToken).NoSync();
+                requested = Math.Min(remaining, chunk - carried);
+                read = await stream.ReadAtLeastAsync(rented.AsMemory(carried, requested), requested, throwOnEndOfStream: false, cancellationToken).NoSync();
             }
         }
         finally

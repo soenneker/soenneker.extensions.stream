@@ -5,8 +5,10 @@ using System.Threading.Tasks;
 
 namespace Soenneker.Extensions.Stream.Tests;
 
-internal sealed class RecordingStream(byte[] data) : MemoryStream(data)
+internal sealed class RecordingStream(byte[] data, bool seekable = true) : MemoryStream(data)
 {
+    public override bool CanSeek => seekable && base.CanSeek;
+
     public int LargestRequest { get; private set; }
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)

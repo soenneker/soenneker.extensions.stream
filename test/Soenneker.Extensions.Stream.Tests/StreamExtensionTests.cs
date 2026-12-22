@@ -9,6 +9,38 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    public async System.Threading.Tasks.Task UnknownLengthPreviewCarriesSplitScalarsAndFlushesPartialInput(int split, CancellationToken cancellationToken)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(new string('x', 32768 - split) + "\U0001F642" + new string('y', 65536) + "\U0001F642");
+        foreach (int cap in new[] { 32769, 65537, bytes.Length - 1, bytes.Length + 1 })
+        {
+            using var stream = new RecordingStream(bytes, seekable: false);
+            var result = await stream.ReadTextUpTo(cap, cancellationToken);
+            result.text.Should().Be(Encoding.UTF8.GetString(bytes, 0, System.Math.Min(bytes.Length, cap)));
+            result.totalLength.Should().BeNull();
+            stream.LargestRequest.Should().BeLessThanOrEqualTo(32768);
+        }
+    }
+
+    [Test]
+    public async System.Threading.Tasks.Task UnknownLengthPreviewReplacesMalformedAndTruncatedSequences(CancellationToken cancellationToken)
+    {
+        byte[] bytes = new byte[65538];
+        bytes[32767] = 0xf0;
+        bytes[32768] = 0x90;
+        bytes[32769] = 0x41;
+        bytes[65535] = 0xf0;
+        bytes[65536] = 0x9f;
+        bytes[65537] = 0x99;
+        using var stream = new RecordingStream(bytes, seekable: false);
+        var result = await stream.ReadTextUpTo(int.MaxValue, cancellationToken);
+        result.text.Should().Be(Encoding.UTF8.GetString(bytes));
+    }
+
+    [Test]
     [Arguments(32769)]
     [Arguments(49152)]
     [Arguments(65536)]
