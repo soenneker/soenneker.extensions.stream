@@ -9,6 +9,9 @@ namespace Soenneker.Extensions.Stream.Tests;
 public class StreamExtensionTests
 {
     [Test]
+    [Arguments(32769)]
+    [Arguments(49152)]
+    [Arguments(65536)]
     [Arguments(65537)]
     [Arguments(131072)]
     [Arguments(262144)]

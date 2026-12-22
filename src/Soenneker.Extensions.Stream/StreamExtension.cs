@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -296,7 +297,7 @@ public static class StreamExtension
         int chunk = Math.Min(cap, _defaultByteChunk);
         // For bounded previews, collect the bytes and decode once. Keep individual reads
         // small and avoid reserving a large cap up front on streams of unknown length.
-        int capacity = cap is > 2 * _defaultByteChunk and <= _singleDecodeThreshold &&
+        int capacity = cap is > _defaultByteChunk and <= _singleDecodeThreshold &&
                        totalLength.HasValue && totalLength.Value - startPosition >= cap ? cap : chunk;
         byte[] rented = ArrayPool<byte>.Shared.Rent(capacity);
         char[]? chars = null;
@@ -318,6 +319,15 @@ public static class StreamExtension
                     if (received == 0)
                         break;
                     read += received;
+                }
+
+                ReadOnlySpan<byte> bytes = rented.AsSpan(skip, read - skip);
+                if (cap <= 2 * _defaultByteChunk && !Ascii.IsValid(bytes))
+                {
+                    // UTF-8 needs at most one UTF-16 code unit per input byte, including replacements.
+                    chars = ArrayPool<char>.Shared.Rent(bytes.Length);
+                    Utf8.ToUtf16(bytes, chars, out _, out int length);
+                    return (new string(chars, 0, length), totalLength);
                 }
 
                 return (Encoding.UTF8.GetString(rented, skip, read - skip), totalLength);
